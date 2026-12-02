@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Yearbook 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; overflow-x: hidden; }
+  body { background: #080808; color: #f9f9f9; font-family: "Amazon Ember", "Helvetica Neue", Roboto, Arial, sans-serif; line-height: 1.5; }
+  a { color: #5aa9ff; text-decoration: underline dashed; text-underline-offset: 3px; }
+  a:hover { color: #f9f9f9; }
+  .topbar { height: 64px; border-bottom: 1px solid #2a2a2a; display: flex; align-items: center; justify-content: space-between; padding-left: 20px; }
+  .brand { display: flex; align-items: center; gap: 12px; font-family: "IBM Plex Mono", Menlo, Consolas, monospace; font-weight: 500; font-size: 18px; color: #f9f9f9; text-decoration: none; min-width: 0; }
+  .brand:hover { color: #f9f9f9; }
+  .toplinks { display: flex; height: 100%; }
+  .toplinks a { display: flex; align-items: center; padding: 0 20px; border-left: 1px solid #2a2a2a; font-size: 14px; color: #f9f9f9; text-decoration: none; }
+  .toplinks a:hover { background: #16191f; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 32px 16px 56px; }
+  h1 { font-family: "IBM Plex Mono", Menlo, Consolas, monospace; font-weight: 500; font-size: 32px; margin: 16px 0 6px; }
+  .muted { color: #909090; font-size: 14px; margin: 0 0 24px; }
+  .card { background: #000; border: 1px solid #2a2a2a; padding: 20px; }
+  .card:hover { border-color: #f9f9f9; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 10px 0; overflow-wrap: anywhere; }
+  @media (max-width: 560px) {
+    .topbar { padding-left: 12px; }
+    .brand span { display: none; }
+    .toplinks a { padding: 0 10px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">
+    <img src="/icons/bedrock.svg" alt="" width="32" height="32">
+    <span>AWS Yearbook</span>
+  </a>
+  <nav class="toplinks" aria-label="Site">
+    <a href="/#how">How it works</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="https://github.com/sumonmselim/aws-account-yearbook">GitHub</a>
+  </nav>
+</header>
+<div class="wrap">
+  <a href="/">Back to AWS Yearbook 2026</a>
+  <h1>Privacy</h1>
+  <p class="muted">Last updated: 2 December 2026</p>
+  <div class="card">
+    <ul>
+      <li>The app runs locally on your machine.</li>
+      <li>It uses the AWS credentials on your machine.</li>
+      <li>It makes read-only calls to your AWS account.</li>
+      <li>It sends a summary of resource names and usage numbers to Amazon Bedrock in your own AWS account. Account IDs are masked first.</li>
+      <li>It stores nothing. It has no analytics, cookies or tracking.</li>
+      <li>AWS charges may apply. Bedrock usage is billed to your account. Each Cost Explorer call costs 0.01 USD.</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
