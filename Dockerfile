@@ -1,6 +1,12 @@
 FROM python:3.12-slim
-RUN pip install --no-cache-dir boto3
 WORKDIR /app
-COPY . .
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --create-home app
+COPY --chown=app:app . .
+# Bind all interfaces inside the container so a -p mapping can reach it.
+# Publish to loopback on the host: docker run -p 127.0.0.1:8000:8000 ...
+ENV HOST=0.0.0.0
+USER app
 EXPOSE 8000
 CMD ["python", "app.py"]

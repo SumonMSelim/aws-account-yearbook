@@ -5,14 +5,36 @@ Code decides every fact and every group (build_report). Claude only adds the fun
 import json
 import os
 import re
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import boto3
+from botocore.config import Config
+from botocore.exceptions import (ClientError, EndpointConnectionError,
+                                 NoCredentialsError, PartialCredentialsError,
+                                 ProfileNotFound, TokenRetrievalError)
 
 import collect
 
-REGION = "us-east-1"
-MODEL_ID = os.environ.get("TEXT_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
+REGION = os.environ.get("YEARBOOK_REGION", "us-east-1")
+# TEXT_MODEL_ID takes a friendly name (opus, sonnet, haiku, ...) or any Bedrock model
+# or inference-profile id. Anything else is passed through as-is. Default: latest Opus.
+# The newest Opus line (5.6) is gated to eligible accounts, so the default is the
+# newest one that runs everywhere; opus-5-6 is one alias away for accounts that have it.
+MODEL_ALIASES = {
+    "opus": "us.anthropic.claude-opus-4-6-v1",
+    "opus-5-6": "us.anthropic.claude-opus-5-6",
+    "sonnet": "us.anthropic.claude-sonnet-4-6",
+    "haiku": "us.anthropic.claude-haiku-4-5",
+}
+_requested = os.environ.get("TEXT_MODEL_ID", "").strip()
+MODEL_ID = MODEL_ALIASES.get(_requested.lower(), _requested) or MODEL_ALIASES["opus"]
+# Adaptive thinking (always on for Opus 5.6) shares this budget with the portraits:
+# leave real headroom so the forced tool call is not cut off.
+MAX_TOKENS = int(os.environ.get("TEXT_MAX_TOKENS", "32000"))
+# Drawing the SVG portraits can take a while, but the call must not hang forever.
+BOTO_CONFIG = Config(connect_timeout=10, read_timeout=240,
+                     retries={"mode": "standard", "total_max_attempts": 3})
 
 SYSTEM = (
     "You add the fun to a high school yearbook for an AWS account. "
@@ -58,6 +80,10 @@ TOOL = {"toolSpec": {
 }}
 
 
+class ModelOutputError(Exception):
+    """The model answer is unusable, for example cut off by the token limit."""
+
+
 def mask(text):
     return re.sub(r"(?<!\d)\d{12}(?!\d)", "************", text)
 
@@ -65,7 +91,7 @@ def mask(text):
 def clean(x):
     """Mask account IDs and replace em/en dashes in every string of a nested value."""
     if isinstance(x, str):
-        return re.sub(r" [\u2014\u2013] |\u2014", ", ", mask(x))
+        return re.sub(r" [\u2014\u2013] |[\u2014\u2013]", ", ", mask(x))
     if isinstance(x, list):
         return [clean(i) for i in x]
     if isinstance(x, dict):
@@ -125,23 +151,35 @@ def build_report(summary):
     if sized:
         b = max(sized, key=lambda r: r["size_bytes"])
         add("heavyweight", "Heavyweight", b["name"], "S3 bucket", f"Holds {size(b['size_bytes'])}.")
+    shelved = [b for b in s3 if b["objects"]]
+    if shelved:
+        b = max(shelved, key=lambda r: r["objects"])
+        add("biggest_library", "Biggest Library", b["name"], "S3 bucket", f"Shelves {n(b['objects'], 'object')}.")
+    fit = [i for i in ec2 if i["avg_cpu_14d"] is not None]
+    if fit:
+        i = max(fit, key=lambda r: r["avg_cpu_14d"])
+        add("best_athlete", "Best Athlete", i["id"], "EC2 instance",
+            f"Averaged {i['avg_cpu_14d']}% CPU over 14 days.")
 
     groups = {"needs_a_look": {}, "unused": {}, "active": {}}
-    security = False
+    security = 0
+    findings = {}
 
     def put(group, name, rtype, reason):
         item = groups[group].setdefault(f"{group}:{name}", {
             "id": f"{group}:{name}", "resource": name, "resource_type": rtype, "reason": ""})
         item["reason"] = f"{item['reason']} {reason}".strip()
+        if group == "needs_a_look":
+            findings[name] = findings.get(name, 0) + 1
 
     for g in sgs:
         port = "all ports" if g["port"] in ("all", -1) else f"port {g['port']}"
         put("needs_a_look", f"{g['group']} ({g['id']})", "Security group", f"Open to the internet on {port}.")
-        security = True
+        security += 1
     for b in s3:
         if b["public_access_fully_blocked"] is False:
             put("needs_a_look", b["name"], "S3 bucket", "Public access block is not fully on.")
-            security = True
+            security += 1
         if b["objects"] is not None:
             empty = b["objects"] == 0
             put("unused" if empty else "active", b["name"], "S3 bucket",
@@ -160,6 +198,12 @@ def build_report(summary):
         if age > 365:
             put("needs_a_look", name, rtype, f"Not updated in {n(age, 'day')}.")
 
+    if findings:  # after the loops: the counts only exist once the groups are built
+        name = max(findings, key=findings.get)
+        item = groups["needs_a_look"]["needs_a_look:" + name]
+        add("troublemaker", "Class Troublemaker", name, item["resource_type"],
+            f"{n(findings[name], 'finding')} on its record.")
+
     if security:
         verdict = "Summer school"
     elif groups["needs_a_look"] or groups["unused"]:
@@ -167,13 +211,24 @@ def build_report(summary):
     else:
         verdict = "Graduated with honors"
     counts = {"ec2_instances": ec2, "open_security_groups": sgs, "s3_buckets": s3, "lambda_functions": fns}
+    known_sizes = [b["size_bytes"] for b in s3 if b["size_bytes"] is not None]
+    total_cost = sum(c["cost_usd_30d"] for c in costs)
     return {
         "verdict": verdict,
         "stats": {
             "counts": {k: (len(summary[k]) if isinstance(summary.get(k), list) else None) for k in counts},
-            "ec2_running": len(ec2),
-            "spend_30d_usd": round(sum(c["cost_usd_30d"] for c in costs), 2),
-            "oldest_age_days": max((r[2] for r in aged), default=None)},
+            # An unavailable source is "n/a" on the page, never a fake 0.
+            "spend_30d_usd": round(total_cost, 2) if costs else None,
+            "oldest_age_days": max((r[2] for r in aged), default=None),
+            "security_flags": security,
+            "needs_a_look_count": len(groups["needs_a_look"]),
+            "idle_count": len(groups["unused"]),
+            "s3_total_bytes": sum(known_sizes) if known_sizes else None,
+            # Top 3 only; the page draws its spend bars from these.
+            "top_services": [
+                {"service": c["service"], "cost_usd_30d": c["cost_usd_30d"],
+                 "share_pct": round(100 * c["cost_usd_30d"] / total_cost, 1)}
+                for c in costs[:3]] if costs else []},
         "superlatives": sup,
         "groups": {g: list(items.values()) for g, items in groups.items()},
     }
@@ -182,6 +237,24 @@ def build_report(summary):
 def text(d, key):
     v = d.get(key) if isinstance(d, dict) else None
     return v if isinstance(v, str) else ""
+
+
+def clean_svg(svg):
+    """Model SVGs vary: strip code fences, keep only the <svg> element, add xmlns
+    if it is missing, and XML-validate. Anything unparseable becomes empty and the
+    page falls back to initials."""
+    s = svg if isinstance(svg, str) else ""
+    start, end = s.find("<svg"), s.rfind("</svg>")
+    if start == -1 or end == -1:
+        return ""
+    s = s[start:end + len("</svg>")]
+    if "xmlns=" not in s.split(">")[0]:
+        s = s.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    try:
+        ET.fromstring(s)
+    except ET.ParseError:
+        return ""
+    return s
 
 
 def by(items, key):
@@ -196,21 +269,28 @@ def make_yearbook(summary, client):
         system=[{"text": SYSTEM}],
         messages=[{"role": "user", "content": [{"text": f"Verdict: {report['verdict']}\nReport:\n" + json.dumps(report)}]}],
         toolConfig={"tools": [TOOL], "toolChoice": {"tool": {"name": "publish_yearbook"}}},
-        inferenceConfig={"maxTokens": 12000},
+        inferenceConfig={"maxTokens": MAX_TOKENS},
     )
+    if resp.get("stopReason") == "max_tokens":
+        raise ModelOutputError(
+            "The model ran out of room before it finished. Try again, or set TEXT_MODEL_ID "
+            "to a model with a bigger output window.")
     fun = {}
     for block in resp["output"]["message"]["content"]:
         if "toolUse" in block:
-            fun = block["toolUse"]["input"]
+            inp = block["toolUse"].get("input")
+            if isinstance(inp, dict):  # a cut off tool call can arrive without usable input
+                fun = inp
     # Merge by key and id. Unknown keys and ids from the model are never looked up.
     quotes, tips = by(fun.get("superlatives"), "key"), by(fun.get("tips"), "id")
     return clean({
         "verdict": report["verdict"],
+        "model": MODEL_ID,
         "speech": text(fun, "speech"),
         "stats": report["stats"],
         "superlatives": [
             {**s, "quote": text(quotes.get(s["key"]), "quote"),
-             "portrait_svg": text(quotes.get(s["key"]), "portrait_svg")}
+             "portrait_svg": clean_svg(text(quotes.get(s["key"]), "portrait_svg"))}
             for s in report["superlatives"]],
         "groups": {g: [{**i, "tip": text(tips.get(i["id"]), "tip")} for i in items]
                    for g, items in report["groups"].items()},
@@ -221,6 +301,39 @@ def make_yearbook(summary, client):
 PAGES = {"/": "index.html", "/privacy": "privacy.html", "/terms": "terms.html"}
 ICONS = {f"/icons/{n}.svg": f"icons/{n}.svg" for n in (
     "ec2", "s3", "lambda", "cloudwatch", "cost-explorer", "bedrock", "vpc")}
+FONTS = {f"/fonts/{f}": f"fonts/{f}" for f in ("ibm-plex-mono-400.woff2", "ibm-plex-mono-500.woff2")}
+
+HINTS = {
+    "AccessDeniedException": "AWS denied a call. Check the IAM permissions in the README, "
+                             "and enable model access in us-east-1.",
+    "AccessDenied": "A read call was denied. Check the IAM permissions in the README.",
+    "UnauthorizedOperation": "A read call was denied. Check the IAM permissions in the README.",
+    "OptInRequired": "Model access is not enabled for this model in us-east-1. "
+                     "Enable it in the Bedrock console.",
+    "ResourceNotFoundException": "That model id was not found. Check TEXT_MODEL_ID.",
+    "UnrecognizedClientException": "AWS rejected the credentials. Check AWS_PROFILE.",
+    "ExpiredToken": "Your AWS session expired. Sign in again.",
+    "ExpiredTokenException": "Your AWS session expired. Sign in again.",
+    "TokenRetrievalError": "AWS credentials could not be loaded or refreshed. "
+                           "Sign in again (with SSO: aws sso login), then try again.",
+    "ThrottlingException": "AWS throttled a call. Wait a minute and try again.",
+    "Throttling": "AWS throttled a call. Wait a minute and try again.",
+    "ValidationError": "Bad request. Check TEXT_MODEL_ID and YEARBOOK_REGION.",
+}
+
+
+def friendly_error(e):
+    """One sentence a person can act on, instead of a bare exception class."""
+    if isinstance(e, ModelOutputError):
+        return str(e)
+    if isinstance(e, (NoCredentialsError, ProfileNotFound, PartialCredentialsError, TokenRetrievalError)):
+        return "No usable AWS credentials. Set AWS_PROFILE or sign in again (SSO: aws sso login)."
+    if isinstance(e, EndpointConnectionError):
+        return "Could not reach AWS. Check your internet connection and proxy."
+    if isinstance(e, ClientError):
+        code = e.response.get("Error", {}).get("Code", "")
+        return HINTS.get(code, f"{type(e).__name__}: {code}")
+    return type(e).__name__
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -233,31 +346,38 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        icon = ICONS.get(self.path)
-        page = icon or PAGES.get(self.path)
-        if page is None:
-            return self.send(404, b'{"error": "not found"}')
+    def send_file(self, path, ctype, cache):
         try:
-            with open(page, "rb") as f:
-                if icon:
-                    self.send(200, f.read(), "image/svg+xml", [("Cache-Control", "max-age=3600")])
-                else:
-                    self.send(200, f.read(), "text/html; charset=utf-8")
+            with open(path, "rb") as f:
+                self.send(200, f.read(), ctype, ([("Cache-Control", cache)] if cache else ()))
         except FileNotFoundError:
-            self.send(404, b'{"error": "page not found"}')
+            self.send(404, b'{"error": "file not found"}')
+
+    def do_GET(self):
+        for table, ctype, cache in ((ICONS, "image/svg+xml", "max-age=86400"),
+                                    (FONTS, "font/woff2", "max-age=604800")):
+            if self.path in table:
+                return self.send_file(table[self.path], ctype, cache)
+        if self.path in PAGES:
+            return self.send_file(PAGES[self.path], "text/html; charset=utf-8", None)
+        return self.send(404, b'{"error": "not found"}')
 
     def do_POST(self):
         if self.path != "/yearbook":
             return self.send(404, b'{"error": "not found"}')
         try:
             session = boto3.Session()
-            client = session.client("bedrock-runtime", region_name=REGION)
+            client = session.client("bedrock-runtime", region_name=REGION, config=BOTO_CONFIG)
             result = make_yearbook(collect.summarize(session), client)
             self.send(200, json.dumps(result).encode())
         except Exception as e:
-            self.send(500, json.dumps({"error": type(e).__name__}).encode())
+            self.send(500, json.dumps({"error": friendly_error(e)}).encode())
 
+
+# Loopback by default: the report holds account detail nobody else should reach.
+# Docker overrides this with HOST=0.0.0.0 so a -p mapping can forward to it.
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8000"))
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
