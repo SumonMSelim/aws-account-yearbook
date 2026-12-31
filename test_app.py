@@ -177,6 +177,15 @@ class ReportTest(unittest.TestCase):
         self.assertIn("napper", keys)
         self.assertNotIn("hardest_worker", keys)
 
+    def test_cdk_deploy_helpers_are_not_idle(self):
+        r = app.build_report({"lambda_functions": [
+            fn("AppStack-CustomS3AutoDeleteObjectsCustomRes-Mf2", runs=0),
+            fn("AppStack-CustomCDKBucketDeployment8693BB649-y8a", runs=0), fn("api")]})
+        self.assertEqual((r["verdict"], r["groups"]["unused"]), ("Graduated with honors", []))
+        self.assertIn("only runs on deploy", r["groups"]["active"][0]["reason"])
+        r = app.build_report({"lambda_functions": [fn("AppStack-CustomerApi", runs=0)]})
+        self.assertEqual(ids(r, "unused"), {"AppStack-CustomerApi"})
+
     def test_same_name_in_two_regions_stays_two_items(self):
         fns = [{**fn("api", runs=0), "region": r} for r in ("us-east-1", "eu-west-1")]
         r = app.build_report({"lambda_functions": fns})
