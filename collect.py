@@ -1,11 +1,13 @@
 """Read-only AWS account summary. Only Describe*, List* and Get* calls."""
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.exceptions import ClientError
 
-REGION = "us-east-1"
+REGION = os.environ.get("YEARBOOK_REGION", "us-east-1")
 DAY = 86400
 # Caps keep the prompt small. Cost Explorer returns every service with cost.
 # shortcut: first page of each API only, upgrade with paginators for big accounts.
@@ -20,42 +22,44 @@ def safe(fn, *args):
         return "unavailable"
 
 
-def daily(cw, namespace, metric, dim, value, stat, start, end):
-    resp = cw.get_metric_statistics(
-        Namespace=namespace, MetricName=metric,
-        Dimensions=[{"Name": dim, "Value": value}],
-        StartTime=start, EndTime=end, Period=DAY, Statistics=[stat])
-    return [p[stat] for p in resp["Datapoints"]]
+def metric_values(cw, queries, start, end):
+    """One GetMetricData call for every query, instead of one call per resource.
+
+    queries is a list of (id, namespace, metric, dimensions, stat).
+    Returns {id: [(timestamp, value), ...]}.
+    """
+    if not queries:  # an empty source is healthy, and the API rejects an empty query list
+        return {}
+    resp = cw.get_metric_data(
+        MetricDataQueries=[{"Id": qid, "MetricStat": {
+            "Metric": {"Namespace": ns, "MetricName": metric, "Dimensions": dims},
+            "Period": DAY, "Stat": stat}, "ReturnData": True}
+            for qid, ns, metric, dims, stat in queries],
+        StartTime=start, EndTime=end)
+    return {r["Id"]: list(zip(r["Timestamps"], r["Values"])) for r in resp["MetricDataResults"]}
 
 
-def s3_metric(cw, bucket, metric, storage_type, now):
-    """Latest daily value over the last 3 days, or None when CloudWatch has nothing."""
-    # shortcut: reads us-east-1 only, buckets in other regions show null. Upgrade with a client per region.
-    resp = cw.get_metric_statistics(
-        Namespace="AWS/S3", MetricName=metric,
-        Dimensions=[{"Name": "BucketName", "Value": bucket}, {"Name": "StorageType", "Value": storage_type}],
-        StartTime=now - timedelta(days=3), EndTime=now, Period=DAY, Statistics=["Average"])
-    points = resp["Datapoints"]
-    return int(max(points, key=lambda p: p["Timestamp"])["Average"]) if points else None
-
-
-def ec2_instances(session, start, now):
-    ec2, cw = session.client("ec2", region_name=REGION), session.client("cloudwatch", region_name=REGION)
+def ec2_instances(ec2, cw, start, now):
     resp = ec2.describe_instances(Filters=[{"Name": "instance-state-name", "Values": ["running"]}])
+    found = [i for r in resp["Reservations"] for i in r["Instances"]]
+    # Cap before the metric calls: the 8 oldest on this page, not an arbitrary 8.
+    found.sort(key=lambda i: i["LaunchTime"])
+    found = found[:MAX_EC2]
+    points = metric_values(cw, [
+        (f"cpu{n}", "AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": i["InstanceId"]}], "Average")
+        for n, i in enumerate(found)], start, now)
     out = []
-    for r in resp["Reservations"]:
-        for i in r["Instances"]:
-            cpu = daily(cw, "AWS/EC2", "CPUUtilization", "InstanceId", i["InstanceId"], "Average", start, now)
-            out.append({
-                "id": i["InstanceId"], "type": i["InstanceType"],
-                "launched": i["LaunchTime"].isoformat(),
-                "age_days": (now - i["LaunchTime"]).days,
-                "avg_cpu_14d": round(sum(cpu) / len(cpu), 1) if cpu else None})
-    return out[:MAX_EC2]
+    for n, i in enumerate(found):
+        cpu = [v for _, v in points.get(f"cpu{n}", [])]
+        out.append({
+            "id": i["InstanceId"], "type": i["InstanceType"],
+            "launched": i["LaunchTime"].isoformat(),
+            "age_days": (now - i["LaunchTime"]).days,
+            "avg_cpu_14d": round(sum(cpu) / len(cpu), 1) if cpu else None})
+    return out
 
 
-def open_security_groups(session):
-    ec2 = session.client("ec2", region_name=REGION)
+def open_security_groups(ec2):
     out = []
     for sg in ec2.describe_security_groups()["SecurityGroups"]:
         for perm in sg["IpPermissions"]:
@@ -78,35 +82,59 @@ def block_is_full(s3, name):
         "BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"))
 
 
-def s3_buckets(session, now):
-    s3, cw = session.client("s3", region_name=REGION), session.client("cloudwatch", region_name=REGION)
-
-    def metric(name, *args):
-        v = safe(s3_metric, cw, name, *args, now)
-        return None if v == "unavailable" else v  # unknown, not 0
-
-    return [{"name": b["Name"], "created": b["CreationDate"].isoformat(),
-             "age_days": (now - b["CreationDate"]).days,
-             "public_access_fully_blocked": safe(block_is_full, s3, b["Name"]),
-             "objects": metric(b["Name"], "NumberOfObjects", "AllStorageTypes"),
-             "size_bytes": metric(b["Name"], "BucketSizeBytes", "StandardStorage")}
-            for b in s3.list_buckets()["Buckets"][:MAX_S3]]
+def s3_metric_queries(buckets):
+    qs = []
+    for n, name in enumerate(buckets):
+        qs.append((f"objects{n}", "AWS/S3", "NumberOfObjects",
+                   [{"Name": "BucketName", "Value": name},
+                    {"Name": "StorageType", "Value": "AllStorageTypes"}], "Average"))
+        qs.append((f"size{n}", "AWS/S3", "BucketSizeBytes",
+                   [{"Name": "BucketName", "Value": name},
+                    {"Name": "StorageType", "Value": "StandardStorage"}], "Average"))
+    return qs
 
 
-def lambdas(session, start, now):
-    lam, cw = session.client("lambda", region_name=REGION), session.client("cloudwatch", region_name=REGION)
-    out = []
+def s3_buckets(s3, cw, now):
+    # shortcut: CloudWatch metrics of YEARBOOK_REGION only, buckets elsewhere show null.
+    rows = s3.list_buckets()["Buckets"][:MAX_S3]
+    got = safe(metric_values, cw, s3_metric_queries([r["Name"] for r in rows]),
+               now - timedelta(days=3), now)
+    points = got if isinstance(got, dict) else {}  # no CloudWatch means unknown, not 0
+
+    def latest(qid):
+        pts = points.get(qid) or []
+        return int(max(pts, key=lambda p: p[0])[1]) if pts else None  # unknown, not 0
+
+    return [{"name": r["Name"], "created": r["CreationDate"].isoformat(),
+             "age_days": (now - r["CreationDate"]).days,
+             "public_access_fully_blocked": safe(block_is_full, s3, r["Name"]),
+             "objects": latest(f"objects{n}"),
+             "size_bytes": latest(f"size{n}")}
+            for n, r in enumerate(rows)]
+
+
+def lambdas(lam, cw, start, now):
+    kept = []
     for f in lam.list_functions()["Functions"][:MAX_LAMBDA]:
-        inv = daily(cw, "AWS/Lambda", "Invocations", "FunctionName", f["FunctionName"], "Sum", start, now)
-        modified = datetime.strptime(f["LastModified"], "%Y-%m-%dT%H:%M:%S.%f%z")
+        try:
+            modified = datetime.strptime(f["LastModified"], "%Y-%m-%dT%H:%M:%S.%f%z")
+        except (KeyError, ValueError):
+            continue  # one odd function must not lose the rest
+        kept.append((f, modified))
+    points = metric_values(cw, [
+        (f"inv{n}", "AWS/Lambda", "Invocations", [{"Name": "FunctionName", "Value": f["FunctionName"]}], "Sum")
+        for n, (f, _) in enumerate(kept)], start, now)
+    out = []
+    for n, (f, modified) in enumerate(kept):
+        inv = [v for _, v in points.get(f"inv{n}", [])]
         out.append({"name": f["FunctionName"], "runtime": f.get("Runtime"),
                     "last_modified": f["LastModified"], "age_days": (now - modified).days,
                     "invocations_14d": int(sum(inv))})
     return out
 
 
-def service_costs(session, now):
-    ce = session.client("ce", region_name=REGION)
+def service_costs(ce, now):
+    # Cost Explorer lives in us-east-1, whatever YEARBOOK_REGION says.
     resp = ce.get_cost_and_usage(
         TimePeriod={"Start": (now - timedelta(days=30)).strftime("%Y-%m-%d"),
                     "End": now.strftime("%Y-%m-%d")},
@@ -124,13 +152,24 @@ def service_costs(session, now):
 def summarize(session):
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=14)
-    return {
-        "ec2_instances": safe(ec2_instances, session, start, now),
-        "open_security_groups": safe(open_security_groups, session),
-        "s3_buckets": safe(s3_buckets, session, now),
-        "lambda_functions": safe(lambdas, session, start, now),
-        "services_by_cost": safe(service_costs, session, now),
+    clients = {
+        "ec2": session.client("ec2", region_name=REGION),
+        "cloudwatch": session.client("cloudwatch", region_name=REGION),
+        "s3": session.client("s3", region_name=REGION),
+        "lambda": session.client("lambda", region_name=REGION),
+        "ce": session.client("ce", region_name="us-east-1"),
     }
+    jobs = {
+        "ec2_instances": (ec2_instances, clients["ec2"], clients["cloudwatch"], start, now),
+        "open_security_groups": (open_security_groups, clients["ec2"]),
+        "s3_buckets": (s3_buckets, clients["s3"], clients["cloudwatch"], now),
+        "lambda_functions": (lambdas, clients["lambda"], clients["cloudwatch"], start, now),
+        "services_by_cost": (service_costs, clients["ce"], now),
+    }
+    # The five readers are independent. Run them together.
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        waiting = {key: ex.submit(safe, fn, *args) for key, (fn, *args) in jobs.items()}
+        return {key: f.result() for key, f in waiting.items()}
 
 
 if __name__ == "__main__":

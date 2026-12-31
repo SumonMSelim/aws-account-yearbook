@@ -1,3 +1,9 @@
 PLAN.md
 SUBMISSION.md
 submission/
+article-draft.md
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+article-screenshots/

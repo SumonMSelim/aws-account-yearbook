@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.DS_Store
+Dockerfile
+.dockerignore
+README.md
+LICENSE
+article-draft.md
+PLAN.md
+SUBMISSION.md
+submission/

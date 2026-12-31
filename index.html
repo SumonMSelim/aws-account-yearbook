@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AWS Yearbook 2026</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<meta name="description" content="A read-only check-up of your AWS account, shown as a school yearbook. Code finds the facts, Claude on Amazon Bedrock adds the fun.">
+<link rel="icon" href="/icons/bedrock.svg" type="image/svg+xml">
 <style>
+  @font-face { font-family: "IBM Plex Mono"; src: url("/fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: "IBM Plex Mono"; src: url("/fonts/ibm-plex-mono-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
   :root {
     --bg: #080808;
     --line: #2a2a2a;
@@ -98,6 +99,8 @@
   .card:hover { border-color: var(--text); }
   .card.compact { padding: 14px; }
   .tag { display: inline-block; max-width: 100%; padding: 2px 8px; font-size: 13px; line-height: 1.5; text-transform: uppercase; letter-spacing: 0.04em; color: #fff; background: var(--blue); overflow-wrap: anywhere; }
+  .tag.winner { background: #ff9900; color: #232f3e; font-weight: 600; }
+  .tag.winner svg { width: 13px; height: 13px; fill: #232f3e; vertical-align: -2px; margin-right: 2px; }
   .tag.needs_a_look { background: var(--red); }
   .tag.unused { background: var(--amber); }
   .tag.active { background: var(--green); }
@@ -124,6 +127,39 @@
   #stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 12px; margin-top: 24px; }
   .stat b { display: block; font-family: var(--mono); font-size: 1.5rem; font-weight: 500; overflow-wrap: anywhere; }
   .stat span { font-size: 16px; color: var(--muted); overflow-wrap: anywhere; }
+  .stat .sub { display: block; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .stat.alert b { color: var(--red); }
+  .stat.warn b { color: var(--amber); }
+
+  /* Yearbook extras: class photo, spend bars, printed sign-off */
+  .btn.small { padding: 8px 16px; font-size: 15px; }
+  .printrow { margin: 0 0 18px; }
+  #verdictBox.v-honors { border-left: 6px solid var(--green); }
+  #verdictBox.v-homework { border-left: 6px solid var(--amber); }
+  #verdictBox.v-summer { border-left: 6px solid var(--red); }
+
+  /* Award badges: a medal chip per award, coloured by category, AWS orange for seniority */
+  .award { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 10px; font-size: 13px; font-weight: 600; line-height: 1.6; text-transform: uppercase; letter-spacing: 0.04em; color: #fff; background: var(--purple); overflow-wrap: anywhere; }
+  .award .medal { display: inline-flex; flex: none; width: 14px; height: 14px; }
+  .award .medal svg { width: 14px; height: 14px; fill: #fff; }
+  .award.gold { background: #ff9900; color: #232f3e; }
+  .award.gold .medal svg { fill: #232f3e; }
+  .award.green { background: var(--green); }
+  .award.red { background: var(--red); }
+  .award.blue { background: var(--blue); }
+  .award.amber { background: var(--amber); }
+  .award.violet { background: var(--purple); }
+  #classphoto { display: none; flex-wrap: wrap; gap: 10px; margin: 0 0 24px; }
+  #classphoto .media { width: 84px; aspect-ratio: 1 / 1; flex: none; }
+  #classphoto .media .initials { font-size: 1.4rem; }
+  #spend { margin-top: 24px; display: none; }
+  #spend .title { margin: 0 0 12px; }
+  .srow { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+  .srow .who { flex: 0 0 38%; font-size: 15px; overflow-wrap: anywhere; }
+  .srow .track { flex: 1; height: 10px; background: var(--panel); }
+  .srow .fill { display: block; height: 100%; background: var(--purple); }
+  .srow .amt { flex: none; font-family: var(--mono); font-size: 15px; }
+  .printed { color: var(--muted); font-size: 14px; margin: 28px 0 0; }
 
   .steps { counter-reset: step; }
   .steps .card { counter-increment: step; }
@@ -184,6 +220,24 @@
     .brand span { display: none; }
     .toplinks a { padding: 0 10px; font-size: 13px; }
   }
+
+  /* Print: the yearbook section only, on paper white */
+  @media print {
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .topbar, .nav, .hero-btns, #loader, #how, #checks, #example, #faq, footer, .printrow { display: none !important; }
+    .layout { display: block; min-height: 0; }
+    .main { padding: 0; }
+    body { background: #fff; color: #111; }
+    .card, .stat { background: #fff; border-color: #bbb; break-inside: avoid; }
+    .card:hover { border-color: #bbb; }
+    h1, h2, h3, .fact, .tip, .title, .res { color: #111; }
+    #verdictBox h2 { color: #000; }
+    .muted-line, .quote, .rtype, .printed, .stat span, .stat .sub, .srow .who { color: #555; }
+    .rname { background: #f2f2f2; border-color: #ccc; color: #111; }
+    .media { background: #f2f2f2; }
+    .rise { animation: none !important; opacity: 1 !important; transform: none !important; }
+    .tilt { transform: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -213,9 +267,9 @@
   <main class="main" id="home">
     <div class="hero">
       <div class="hero-text">
-        <div class="featured">Featured <span class="tag">re:Invent 2026 hackathon</span></div>
+        <div class="featured">Featured <span class="tag winner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v2h3v3c0 2.5-2 4.5-4.4 4.9A6 6 0 0 1 13 16.9V19h3v2H8v-2h3v-2.1a6 6 0 0 1-3.6-3.1C5 13.5 3 11.5 3 9V5h3V3zm-1 4v2c0 1.2.8 2.3 2 2.7V7H5zm14 0h-2v4.7c1.2-.4 2-1.5 2-2.7V7z"/></svg>Winner, re:Invent 2026 Attendee Hackathon</span></div>
         <h1>Your AWS account, as a school yearbook</h1>
-        <p>A full check-up of your AWS account in about 30 seconds. See what is running and for how long, what it costs, what is busy, what is idle and what needs a look. Our code finds the facts. Claude on Amazon Bedrock turns them into yearbook awards, portraits and tips.</p>
+        <p>A full check-up of your AWS account in about 30 seconds. See what is running and for how long, what it costs, what is busy, what is idle and what needs a look. Our code finds the facts. Claude on Amazon Bedrock turns them into yearbook awards, portraits and tips. Print it or save it as a PDF when you are done.</p>
         <div class="hero-btns">
           <button id="heroPrint" class="btn" type="button">Generate My AWS 2026 Yearbook</button>
           <a class="btn secondary" href="#how">See how it works</a>
@@ -223,8 +277,8 @@
       </div>
       <div class="stack">
         <img src="/icons/bedrock.svg" alt="Amazon Bedrock" width="120" height="120">
-        <b>Claude Sonnet 4.6</b>
-        <span>on Amazon Bedrock</span>
+        <b>Claude Opus</b>
+        <span>on Amazon Bedrock, by default</span>
         <div class="row">
           <img src="/icons/s3.svg" alt="Amazon S3" width="40" height="40">
           <img src="/icons/lambda.svg" alt="AWS Lambda" width="40" height="40">
@@ -241,18 +295,26 @@
 
     <section id="yearbook">
       <div id="out">
-        <h3>Your yearbook</h3>
+        <div class="printrow"><button id="printBtn" class="btn small secondary" type="button">Print or save as PDF</button></div>
+        <h3>The Class of 2026</h3>
+        <p class="muted-line">Every resource that showed up this year.</p>
+        <div id="classphoto"></div>
         <section id="verdictBox" class="card"></section>
         <section id="stats"></section>
+        <section id="spend" class="card"></section>
         <h3>Class awards</h3>
         <p class="muted-line">Yearbook-style awards for your resources, like oldest, newest, busiest and most expensive.</p>
         <div id="sup" class="grid"></div>
         <h3>Needs a look</h3>
+        <p class="muted-line">Open doors, deprecated runtimes, old resources. Found by code, not opinions.</p>
         <div id="needs_a_look" class="grid"></div>
         <h3>Unused or stale</h3>
+        <p class="muted-line">Zero runs, empty buckets, cold CPUs. Cleanup candidates.</p>
         <div id="unused" class="grid"></div>
         <h3>Active and useful</h3>
+        <p class="muted-line">Pulling their weight. Keep them.</p>
         <div id="active" class="grid"></div>
+        <p id="printed" class="printed" style="display:none"></p>
       </div>
     </section>
 
@@ -275,8 +337,8 @@
           <p class="body">Oldest, newest, busiest, idle, costs. Every number comes from your account.</p>
         </article>
         <article class="card tilt">
-          <p class="title">Claude adds the fun</p>
-          <p class="body">Claude Sonnet 4.6 on Amazon Bedrock writes the speech, quotes and tips, and draws each portrait.</p>
+            <p class="title">Claude adds the fun</p>
+            <p class="body">Claude Opus on Amazon Bedrock writes the speech, quotes and tips, and draws each portrait. Opus, Sonnet or Haiku: one environment variable to switch.</p>
           <div class="icons" aria-hidden="true">
             <img class="ico" src="/icons/bedrock.svg" alt="" width="24" height="24">
           </div>
@@ -316,7 +378,7 @@
         </div>
         <div class="body">
           <div><span class="tag">Example</span> <span class="tag unused">Unused or stale</span></div>
-          <p class="title">Class Napper</p>
+          <p class="award amber"><span class="medal"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="5.5"/><path d="M8.6 12.6 6 22l6-3.2L18 22l-2.6-9.4a5.5 5.5 0 0 1-6.8 0z"/></svg></span>Class Napper</p>
           <p class="res"><span class="rname">old-report-job</span></p>
           <p class="rtype"><img class="ico" src="/icons/lambda.svg" alt="" width="24" height="24" aria-hidden="true">Lambda function</p>
           <p class="fact">0 runs in the last 14 days</p>
@@ -338,7 +400,7 @@
         </div>
         <div class="body">
           <div><span class="tag">Example</span> <span class="tag needs_a_look">Needs a look</span></div>
-          <p class="title">Most Exposed</p>
+          <p class="award red"><span class="medal"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="5.5"/><path d="M8.6 12.6 6 22l6-3.2L18 22l-2.6-9.4a5.5 5.5 0 0 1-6.8 0z"/></svg></span>Most Exposed</p>
           <p class="res"><span class="rname">web-sg</span></p>
           <p class="rtype"><img class="ico" src="/icons/vpc.svg" alt="" width="24" height="24" aria-hidden="true">Security group</p>
           <p class="fact">Port 22 is open to the whole internet.</p>
@@ -360,7 +422,7 @@
         </div>
         <div class="body">
           <div><span class="tag">Example</span> <span class="tag active">Active and useful</span></div>
-          <p class="title">Big Spender</p>
+          <p class="award red"><span class="medal"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="5.5"/><path d="M8.6 12.6 6 22l6-3.2L18 22l-2.6-9.4a5.5 5.5 0 0 1-6.8 0z"/></svg></span>Big Spender</p>
           <p class="res"><span class="rname">Amazon Bedrock</span></p>
           <p class="rtype"><img class="ico" src="/icons/bedrock.svg" alt="" width="24" height="24" aria-hidden="true">AWS service (billing)</p>
           <p class="fact">12.40 USD in the last 30 days.</p>
@@ -377,7 +439,7 @@
       <div class="faq">
         <details>
           <summary>What do I get?</summary>
-          <p>A verdict and a short principal's speech. Class awards: oldest, newest, biggest spender, most frugal, hardest worker, class napper, longest-running server and largest bucket. Then three lists with a tip for each item: Needs a look, Unused or stale, and Active and useful.</p>
+          <p>A scorecard of your account: inventory, 30-day spend with the top services, security flags, idle resources and the age of your oldest resource. A verdict and a short principal's speech. Class awards: oldest, newest, biggest spender, most frugal, hardest worker, class napper, longest-running server, largest bucket, biggest library, best athlete and class troublemaker. Then three lists with a tip for each item: Needs a look, Unused or stale, and Active and useful. One button prints the whole thing or saves it as a PDF.</p>
         </details>
         <details>
           <summary>Can the AI make up facts?</summary>
@@ -393,11 +455,15 @@
         </details>
         <details>
           <summary>What does it cost?</summary>
-          <p>About 1 cent for Cost Explorer, plus a few cents of Bedrock use.</p>
+          <p>About 1 cent for Cost Explorer, plus a few cents of Bedrock use. Opus costs a bit more per token than Sonnet; set TEXT_MODEL_ID=sonnet for the cheapest good yearbook.</p>
         </details>
         <details>
           <summary>Which region?</summary>
-          <p>us-east-1 for now.</p>
+          <p>us-east-1 by default. Set YEARBOOK_REGION to read a different region. Cost Explorer and the Bedrock call always stay in us-east-1.</p>
+        </details>
+        <details>
+          <summary>Which model?</summary>
+          <p>The newest Claude Opus that runs on every account, by default. Set TEXT_MODEL_ID=sonnet or haiku for a cheaper run, TEXT_MODEL_ID=opus-5-6 if your account has the newest Opus, or paste any Bedrock model or inference profile id. The yearbook is signed with the model that wrote it.</p>
         </details>
       </div>
     </section>
@@ -408,8 +474,8 @@
 
 <footer>
   <p><a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></p>
-  <p>A re:Invent 2026 hackathon project. Not affiliated with or endorsed by Amazon Web Services.</p>
-  <p>Version dev</p>
+  <p>Winner, re:Invent 2026 Attendee Hackathon. Not affiliated with or endorsed by Amazon Web Services.</p>
+  <p>Version 1.0</p>
 </footer>
 
 <script>
@@ -488,15 +554,38 @@
     return box;
   }
 
+  // One medal chip per award, coloured by category.
+  var AWARD_COLOR = {
+    senior: 'gold', freshman: 'green',
+    big_spender: 'red', frugal: 'green',
+    hardest_worker: 'blue', napper: 'amber', all_nighter: 'violet', best_athlete: 'green',
+    heavyweight: 'blue', biggest_library: 'violet',
+    troublemaker: 'red'
+  };
+
+  function medal() {
+    var m = document.createElement('span');
+    m.className = 'medal';
+    m.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="5.5"/><path d="M8.6 12.6 6 22l6-3.2L18 22l-2.6-9.4a5.5 5.5 0 0 1-6.8 0z"/></svg>';
+    return m;
+  }
+
+  function awardChip(x) {
+    var chip = el('span', 'award ' + (AWARD_COLOR[x.key] || 'violet'));
+    chip.appendChild(medal());
+    chip.appendChild(el('span', '', s(x.title)));
+    return chip;
+  }
+
   function supCard(x) {
     var c = el('article', 'card spot tilt');
     c.appendChild(media(x));
     var body = el('div', 'body');
-    body.appendChild(typeRow(x.resource_type, x.resource, 'tag'));
-    body.appendChild(el('p', 'title', s(x.title)));
+    body.appendChild(awardChip(x));
     var r = el('p', 'res');
     r.appendChild(el('span', 'rname', s(x.resource)));
     body.appendChild(r);
+    body.appendChild(typeRow(x.resource_type, x.resource, 'tag'));
     body.appendChild(el('p', 'fact', s(x.fact)));
     if (s(x.quote)) {
       body.appendChild(document.createElement('hr'));
@@ -524,10 +613,10 @@
     return c;
   }
 
-  function fill(id, items, make) {
+  function fill(id, items, make, emptyText) {
     var box = document.getElementById(id);
     box.textContent = '';
-    if (!items.length) { box.appendChild(el('p', 'empty', 'Nothing here. Nice.')); return; }
+    if (!items.length) { box.appendChild(el('p', 'empty', emptyText || 'Nothing here. Nice.')); return; }
     items.forEach(function (x, i) {
       var c = make(x || {});
       c.classList.add('rise');
@@ -536,10 +625,11 @@
     });
   }
 
-  function stat(value, label) {
+  function stat(value, label, sub) {
     var d = el('div', 'card compact stat');
     d.appendChild(el('b', '', value));
     d.appendChild(el('span', '', label));
+    if (sub) d.appendChild(el('span', 'sub', sub));
     return d;
   }
 
@@ -548,39 +638,126 @@
     return v == null ? stat('n/a', one + 's') : stat(String(v), v === 1 ? one : (many || one + 's'));
   }
 
+  function flagStat(value, label, cls) {
+    var d = stat(value == null ? 'n/a' : String(value), label);
+    if (value > 0) d.classList.add(cls);
+    return d;
+  }
+
+  function fmtSize(b) {
+    if (b >= 1e9) return (b / 1e9).toFixed(2) + ' GB';
+    if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB';
+    if (b >= 1e3) return Math.round(b / 1e3) + ' KB';
+    return b + ' B';
+  }
+
   function showStats(st) {
     var c = st.counts || {};
     var box = document.getElementById('stats');
     box.textContent = '';
     box.appendChild(count(c, 'ec2_instances', 'EC2 instance'));
     box.appendChild(count(c, 'lambda_functions', 'Lambda function'));
-    box.appendChild(count(c, 's3_buckets', 'S3 bucket'));
+    var s3v = c.s3_buckets;
+    var s3sub = typeof st.s3_total_bytes === 'number' ? fmtSize(st.s3_total_bytes) : '';
+    box.appendChild(s3v == null ? stat('n/a', 'S3 buckets')
+      : stat(String(s3v), s3v === 1 ? 'S3 bucket' : 'S3 buckets', s3sub));
     box.appendChild(count(c, 'open_security_groups', 'open security group rule'));
-    var run = typeof st.ec2_running === 'number' ? st.ec2_running : 0;
-    box.appendChild(stat(String(run), run === 1 ? 'EC2 instance running now' : 'EC2 instances running now'));
     var spend = typeof st.spend_30d_usd === 'number' ? '$' + st.spend_30d_usd.toFixed(2) : 'n/a';
-    box.appendChild(stat(spend, 'spent in 30 days'));
+    var spendSub = '';
+    if (typeof st.spend_30d_usd === 'number' && st.spend_30d_usd > 0) {
+      var daily = st.spend_30d_usd / 30;
+      spendSub = daily < 0.01 ? 'under a cent a day'
+        : (daily < 0.1 ? Math.max(1, Math.round(daily * 100)) + ' cents a day'
+          : '$' + daily.toFixed(2) + ' a day');
+    }
+    box.appendChild(stat(spend, 'spent in 30 days', spendSub));
     var age = st.oldest_age_days;
     box.appendChild(stat(typeof age === 'number' ? plural(age, 'day') : 'n/a', 'oldest resource'));
+    box.appendChild(flagStat(st.security_flags, st.security_flags === 1 ? 'security flag' : 'security flags', 'alert'));
+    box.appendChild(flagStat(st.idle_count, st.idle_count === 1 ? 'idle resource' : 'idle resources', 'warn'));
+    box.appendChild(flagStat(st.needs_a_look_count,
+      st.needs_a_look_count === 1 ? 'item needs a look' : 'items need a look', 'alert'));
   }
+
+  function renderSpend(top) {
+    var box = document.getElementById('spend');
+    box.textContent = '';
+    if (!Array.isArray(top) || !top.length) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    box.appendChild(el('p', 'title', 'Where the money went'));
+    var max = top[0].cost_usd_30d || 1;
+    top.slice(0, 3).forEach(function (t) {
+      var row = el('div', 'srow');
+      row.appendChild(el('span', 'who', s(t.service)));
+      var track = el('div', 'track');
+      var fillBar = el('i', 'fill');
+      var w = Math.round(100 * (t.cost_usd_30d || 0) / max);
+      fillBar.style.width = Math.max(4, Math.min(100, w)) + '%';
+      track.appendChild(fillBar);
+      row.appendChild(track);
+      row.appendChild(el('span', 'amt', typeof t.cost_usd_30d === 'number' ? '$' + t.cost_usd_30d.toFixed(2) : ''));
+      box.appendChild(row);
+    });
+    box.appendChild(el('p', 'muted-line', 'Top services by 30-day spend. Everything else costs less.'));
+  }
+
+  function renderClassPhoto(sups) {
+    var box = document.getElementById('classphoto');
+    box.textContent = '';
+    if (!Array.isArray(sups) || !sups.length) { box.style.display = 'none'; return; }
+    box.style.display = 'flex';
+    sups.forEach(function (item) {
+      var m = media(item);
+      m.classList.add('face');
+      box.appendChild(m);
+    });
+  }
+
+  var VCLASS = {
+    'Graduated with honors': 'v-honors',
+    'Graduated, with homework': 'v-homework',
+    'Summer school': 'v-summer'
+  };
+  var EMPTY = {
+    sup: 'No awards this year.',
+    needs_a_look: 'Nothing needs a look. Frame this page.',
+    unused: 'Nothing idle. Everything is pulling its weight.',
+    active: 'Nothing active yet. Your resources are still finding their feet.'
+  };
 
   function show(data) {
     var box = document.getElementById('verdictBox');
+    box.className = 'card ' + (VCLASS[s(data.verdict)] || '');
     box.textContent = '';
     box.appendChild(el('span', 'tag', 'Verdict'));
     box.appendChild(el('h2', '', s(data.verdict)));
     if (s(data.speech)) box.appendChild(el('p', '', s(data.speech)));
 
+    renderClassPhoto(data.superlatives);
     showStats(data.stats || {});
+    renderSpend((data.stats || {}).top_services);
     var groups = data.groups || {};
-    fill('sup', Array.isArray(data.superlatives) ? data.superlatives : [], supCard);
+    fill('sup', Array.isArray(data.superlatives) ? data.superlatives : [], supCard, EMPTY.sup);
     ['needs_a_look', 'unused', 'active'].forEach(function (g) {
-      fill(g, Array.isArray(groups[g]) ? groups[g] : [], function (x) { return itemCard(g, x); });
+      fill(g, Array.isArray(groups[g]) ? groups[g] : [], function (x) { return itemCard(g, x); }, EMPTY[g]);
     });
+    var printed = document.getElementById('printed');
+    printed.textContent = 'Printed on ' +
+      new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) +
+      '. Facts by code, fun by ' + prettyModel(data.model) + '.';
+    printed.style.display = 'block';
     out.style.display = 'block';
   }
 
+  function prettyModel(id) {
+    var m = s(id).match(/claude-([a-z]+)-(\d+(?:-\d+)*)/i);
+    if (!m) return 'Claude';
+    var cap = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+    return 'Claude ' + cap + ' ' + m[2].replace(/-/g, '.');
+  }
+
   var timer = null;
+  var controller = null;
   function setButtons(off) { btns.forEach(function (b) { b.disabled = off; }); }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
@@ -599,7 +776,9 @@
     tick();
     stopTimer();
     timer = setInterval(tick, 1000);
-    fetch('/yearbook', { method: 'POST' })
+    controller = new AbortController();
+    var kill = setTimeout(function () { controller.abort(); }, 300000);
+    fetch('/yearbook', { method: 'POST', signal: controller.signal })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (data) {
           if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
@@ -607,21 +786,26 @@
         });
       })
       .then(function (data) {
+        clearTimeout(kill);
         stopTimer();
         loader.className = 'box';
         show(data || {});
       })
       .catch(function (e) {
+        clearTimeout(kill);
         stopTimer();
         loading.className = 'off';
         elapsed.textContent = '';
         status.className = 'error';
-        status.textContent = 'Something went wrong: ' + (e.message || String(e));
+        status.textContent = e.name === 'AbortError'
+          ? 'Timed out after 5 minutes. Try again.'
+          : 'Something went wrong: ' + (e.message || String(e));
       })
       .then(function () { setButtons(false); });
   }
 
   btns.forEach(function (b) { b.addEventListener('click', generate); });
+  document.getElementById('printBtn').addEventListener('click', function () { window.print(); });
 
   // Tilt effect ported from Motion Brew TiltCard (MIT License, Copyright (c) 2026 Md Eftakher).
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
