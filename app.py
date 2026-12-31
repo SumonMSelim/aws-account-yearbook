@@ -128,6 +128,10 @@ def is_deprecated(runtime):
     return bool(m) and m[1] in DEPRECATED_UP_TO and (int(m[2]), int(m[3] or 0)) <= DEPRECATED_UP_TO[m[1]]
 
 
+# Functions the AWS CDK adds to a stack. They run only on deploy, so 0 runs is normal,
+# and deleting one by hand breaks the next deploy.
+CDK_HELPER = re.compile(r"-(CustomS3AutoDeleteObjects|CustomCDKBucketDeployment|CustomVpcRestrictDefaultSG"
+                        r"|CustomCrossRegionExport|LogRetentionaae0aa3c|AWS679f53fac002430cb0da5b7982bd2287)")
 CENT = 0.005  # anything smaller prints as $0.00
 MAX_ITEMS = 12  # per list, on the page and in the prompt; the counts always cover everything
 SOURCES = {"ec2_instances": "EC2 instances", "open_security_groups": "security groups",
@@ -257,8 +261,9 @@ def build_report(summary):
         if f["age_days"] > 365:
             put("needs_a_look", f, f["name"], "Lambda function", f"Not updated in {n(f['age_days'], 'day')}.")
         runs = f["invocations_14d"]
-        put("unused" if runs == 0 else "active", f, f["name"], "Lambda function",
-            f"{n(runs, 'run')} in the last 14 days.")
+        helper = runs == 0 and CDK_HELPER.search(f["name"])
+        put("unused" if runs == 0 and not helper else "active", f, f["name"], "Lambda function",
+            f"{n(runs, 'run')} in the last 14 days." + (" A CDK helper, it only runs on deploy." if helper else ""))
     for i in ec2:
         if i["age_days"] > 365:
             put("needs_a_look", i, i["id"], "EC2 instance", f"Launched {n(i['age_days'], 'day')} ago.")
