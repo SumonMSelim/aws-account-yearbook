@@ -42,13 +42,18 @@ def fn(name, age=10, runs=5, runtime="python3.12"):
     return {"name": name, "age_days": age, "invocations_14d": runs, "runtime": runtime}
 
 
+def cost(service, *months):
+    months = [*months, *[0] * (12 - len(months))]
+    return {"service": service, "cost_usd": round(sum(months), 2), "months": months}
+
+
 SUMMARY = {
     "ec2_instances": [ec2("i-old", 200, 2.0), ec2("i-busy", 20, 40.0)],
     "open_security_groups": [{"group": "web", "id": "sg-1", "port": 22}],
     "s3_buckets": [bucket("big", 400, size=5 * 10**9), bucket("small", 5, size=1000),
                    bucket("empty", 50, objects=0), bucket("open", 60, blocked=False)],
     "lambda_functions": [fn("busy", runs=900), fn("sleepy", runs=0), fn("legacy", runtime="python3.9", runs=3)],
-    "services_by_cost": [{"service": "EC2", "cost_usd_30d": 30.0}, {"service": "S3", "cost_usd_30d": 0.5}],
+    "services_by_cost": [cost("EC2", 10, 20), cost("S3", 0.5)],
 }
 
 
@@ -64,6 +69,7 @@ class ReportTest(unittest.TestCase):
     def test_superlatives(self):
         self.assertEqual(self.sup, {
             "senior": "big", "freshman": "small", "big_spender": "EC2", "frugal": "S3",
+            "growth_spurt": "EC2", "most_improved": "EC2",
             "hardest_worker": "busy", "napper": "sleepy", "all_nighter": "i-old", "heavyweight": "big",
             "biggest_library": "big", "best_athlete": "i-busy", "troublemaker": "web (sg-1)"})
 
@@ -71,8 +77,8 @@ class ReportTest(unittest.TestCase):
         reasons = {s["key"]: s["fact"] for s in self.r["superlatives"]}
         self.assertEqual(reasons["troublemaker"], "1 finding on its record.")
         crowded = app.build_report({
-            "s3_buckets": [bucket("double", 400, blocked=False)],
-            "ec2_instances": "unavailable", "lambda_functions": "unavailable"})
+            "s3_buckets": [bucket("single", 400, blocked=False)],
+            "lambda_functions": [fn("double", age=400, runtime="python3.8")]})
         trouble = [s for s in crowded["superlatives"] if s["key"] == "troublemaker"][0]
         self.assertEqual((trouble["resource"], trouble["fact"]), ("double", "2 findings on its record."))
 
@@ -83,13 +89,15 @@ class ReportTest(unittest.TestCase):
     def test_stats(self):
         st = self.r["stats"]
         self.assertEqual(st["counts"]["s3_buckets"], 4)
-        self.assertEqual((st["spend_30d_usd"], st["oldest_age_days"]), (30.5, 400))
+        self.assertEqual((st["spend_year_usd"], st["oldest_age_days"]), (30.5, 400))
         self.assertEqual(st["security_flags"], 2)  # one open sg rule + one unblocked bucket
-        self.assertEqual((st["needs_a_look_count"], st["idle_count"]), (4, 3))
+        self.assertEqual((st["needs_a_look_count"], st["idle_count"]), (3, 3))
         self.assertEqual(st["s3_total_bytes"], 5 * 10**9 + 1000)
         tops = st["top_services"]
         self.assertEqual([t["service"] for t in tops], ["EC2", "S3"])
-        self.assertEqual([t["share_pct"] for t in tops], [98.4, 1.6])
+        self.assertEqual(st["top_month"], {"month": "February", "usd": 20})
+        self.assertEqual(st["months"][:3], [{"month": "Jan", "usd": 10.5}, {"month": "Feb", "usd": 20},
+                                            {"month": "Mar", "usd": 0}])
 
     def test_unavailable_sources_are_null_not_zero(self):
         st = app.build_report({
@@ -97,26 +105,28 @@ class ReportTest(unittest.TestCase):
             "services_by_cost": "unavailable"})["stats"]
         self.assertIsNone(st["counts"]["ec2_instances"])
         self.assertIsNone(st["counts"]["lambda_functions"])
-        self.assertIsNone(st["spend_30d_usd"])
+        self.assertIsNone(st["spend_year_usd"])
         self.assertIsNone(st["oldest_age_days"])
         self.assertIsNone(st["s3_total_bytes"])
         self.assertEqual(st["top_services"], [])
         self.assertEqual((st["security_flags"], st["needs_a_look_count"], st["idle_count"]), (0, 0, 0))
 
     def test_needs_a_look(self):
-        self.assertEqual(ids(self.r, "needs_a_look"), {"web (sg-1)", "open", "legacy", "big"})
+        self.assertEqual(ids(self.r, "needs_a_look"), {"web (sg-1)", "open", "legacy"})
         reasons = {i["resource"]: i["reason"] for i in self.r["groups"]["needs_a_look"]}
         self.assertIn("port 22", reasons["web (sg-1)"])
         self.assertIn("python3.9", reasons["legacy"])
-        self.assertIn("400 days", reasons["big"])
 
     def test_unused_and_active(self):
         self.assertEqual(ids(self.r, "unused"), {"sleepy", "i-old", "empty"})
         self.assertEqual(ids(self.r, "active"), {"busy", "legacy", "i-busy", "big", "small", "open"})
 
     def test_runtime_rules(self):
-        self.assertTrue(all(app.is_deprecated(r) for r in ("python3.9", "python3.7", "nodejs18.x", "nodejs16.x")))
-        self.assertFalse(any(app.is_deprecated(r) for r in ("python3.10", "python3.12", "nodejs20.x", "java21", None)))
+        self.assertTrue(all(app.is_deprecated(r) for r in ("python3.9", "python3.7", "nodejs18.x", "nodejs16.x",
+                                                       "python3.10", "nodejs20.x", "ruby3.2", "dotnet6", "dotnetcore3.1",
+                                                       "java8", "go1.x", "provided.al2")))
+        self.assertFalse(any(app.is_deprecated(r) for r in ("python3.11", "python3.12", "nodejs22.x", "java21", "java8.al2",
+                                                        "ruby3.3", "dotnet10", "provided.al2023", None)))
 
     def test_verdicts(self):
         self.assertEqual(self.r["verdict"], "Summer school")
@@ -126,7 +136,66 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(honors["verdict"], "Graduated with honors")
 
 
+    def test_unread_sources_never_graduate(self):
+        for summary in ({"ec2_instances": "unavailable"}, {"incomplete": ["Lambda functions in 1 region"]},
+                        {"s3_buckets": [bucket("b", 3, blocked="unavailable")]}):
+            r = app.build_report(summary)
+            self.assertEqual(r["verdict"], "Incomplete", summary)
+            self.assertEqual(len(r["unread"]), 1)
+        # Costs do not change the grade, but the page still says they are missing.
+        r = app.build_report({"services_by_cost": "unavailable"})
+        self.assertEqual((r["verdict"], r["unread"]), ("Graduated with honors", ["costs"]))
+
+    def test_old_bucket_is_not_a_finding(self):
+        r = app.build_report({"s3_buckets": [bucket("busy", 900)]})
+        self.assertEqual(r["groups"]["needs_a_look"], [])
+
+    def awards(self, done, *costs):
+        r = app.build_report({"services_by_cost": list(costs), "complete_months": done})
+        return {s["key"]: (s["resource"], s["fact"]) for s in r["superlatives"]}
+
+    def test_year_awards(self):
+        got = self.awards(11, cost("EC2", *[10] * 12), cost("Bedrock", 0, 0, 1.2, 14, 14, 14, 14, 14, 14, 14, 14, 14),
+                          cost("RDS", 30, 30, 0), cost("Tax", 90))
+        self.assertEqual(got["transfer_student"], ("Bedrock", "Its first bill of 2026 came in March."))
+        self.assertEqual(got["growth_spurt"], ("Bedrock", "Went from $1.20 in March to $14.00 in April."))
+        self.assertEqual(got["most_improved"], ("RDS", "Fell from $30.00 in January to $0.00 in November."))
+        self.assertEqual(got["big_spender"][0], "Bedrock")  # tax is on the bill but wins nothing
+
+    def test_running_month_is_not_a_drop(self):
+        self.assertNotIn("most_improved", self.awards(2, cost("EC2", 10, 10, 1)))
+
+    def test_one_service_does_not_win_both_ends(self):
+        self.assertEqual(set(self.awards(11, cost("Bedrock", *[1] * 12))), {"big_spender"})
+        self.assertEqual(self.awards(0), {})
+
+    def test_credits_that_cover_the_bill_show_zero_spend(self):
+        self.assertEqual(app.build_report({"services_by_cost": []})["stats"]["spend_year_usd"], 0)
+
+    def test_idle_only_function_is_no_hard_worker(self):
+        keys = {s["key"] for s in app.build_report({"lambda_functions": [fn("a", runs=0)]})["superlatives"]}
+        self.assertIn("napper", keys)
+        self.assertNotIn("hardest_worker", keys)
+
+    def test_same_name_in_two_regions_stays_two_items(self):
+        fns = [{**fn("api", runs=0), "region": r} for r in ("us-east-1", "eu-west-1")]
+        r = app.build_report({"lambda_functions": fns})
+        self.assertEqual([i["region"] for i in r["groups"]["unused"]], ["us-east-1", "eu-west-1"])
+
+    def test_long_lists_are_capped_but_counted(self):
+        r = app.build_report({"lambda_functions": [fn(f"f{i}", runs=0) for i in range(40)]})
+        self.assertEqual((len(r["groups"]["unused"]), r["stats"]["idle_count"]), (app.MAX_ITEMS, 40))
+
+
 class RouteTest(unittest.TestCase):
+    def test_only_our_own_page_can_start_a_run(self):
+        for host, origin in (("localhost:8000", "http://localhost:8000"), ("127.0.0.1:8000", None),
+                             ("[::1]:8000", "http://[::1]:8000")):
+            self.assertTrue(app.same_site(host, origin), host)
+        for host, origin in (("localhost:8000", "https://evil.example"), ("evil.example:8000", "http://evil.example:8000"),
+                             ("localhost:8000", "null"), (None, None)):
+            self.assertFalse(app.same_site(host, origin), (host, origin))
+
     def test_pages_map_only_three_paths(self):
         self.assertEqual(app.PAGES, {"/": "index.html", "/privacy": "privacy.html", "/terms": "terms.html"})
 
@@ -158,7 +227,7 @@ class YearbookTest(unittest.TestCase):
         tips = {i["resource"]: i["tip"] for i in out["groups"]["unused"]}
         self.assertEqual(tips["sleepy"], "Delete me.")
         self.assertEqual(tips["i-old"], "")
-        self.assertEqual(set(out), {"verdict", "speech", "stats", "superlatives", "groups", "model"})
+        self.assertEqual(set(out), {"verdict", "unread", "notice", "speech", "stats", "superlatives", "groups", "model"})
         self.assertEqual(out["model"], app.MODEL_ID)
 
 
@@ -179,7 +248,7 @@ class ModelConfigTest(unittest.TestCase):
             ("sonnet", "us.anthropic.claude-sonnet-4-6"),
             ("Opus", "us.anthropic.claude-opus-4-6-v1"),
             ("opus-5-6", "us.anthropic.claude-opus-5-6"),
-            ("haiku", "us.anthropic.claude-haiku-4-5"),
+            ("haiku", "us.anthropic.claude-haiku-4-5-20251001-v1:0"),
             ("anthropic.claude-opus-4-6", "anthropic.claude-opus-4-6"),
             ("global.anthropic.claude-opus-5-6", "global.anthropic.claude-opus-5-6"),
         ):
@@ -210,10 +279,17 @@ class ModelConfigTest(unittest.TestCase):
         self.assertEqual(got["big_spender"], "")  # invalid XML falls back to initials
         self.assertEqual(got["frugal"], "")
 
-    def test_truncated_model_output_raises_friendly_error(self):
-        with self.assertRaises(app.ModelOutputError) as ctx:
-            app.make_yearbook(SUMMARY, TruncatedClient())
-        self.assertIn("Try again", str(ctx.exception))
+    def test_claude_failure_still_prints_the_facts(self):
+        def denied(**kwargs):
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Converse")
+        blocked = StubClient({})
+        blocked.converse = denied
+        for client, hint in ((blocked, "IAM"), (TruncatedClient(), "Try again")):
+            out = app.make_yearbook(SUMMARY, client)
+            self.assertIn(hint, out["notice"])
+            self.assertIsNone(out["model"])
+            self.assertEqual(out["verdict"], "Summer school")
+            self.assertTrue(out["superlatives"])
 
     def test_tool_use_without_input_falls_back(self):
         out = app.make_yearbook(SUMMARY, NullToolInputClient())
