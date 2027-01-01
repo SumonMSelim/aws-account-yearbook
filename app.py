@@ -3,9 +3,11 @@
 Code decides every fact and every group (build_report). Claude only adds the fun.
 """
 import calendar
+import glob
 import json
 import os
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -440,6 +442,16 @@ def same_site(host, origin):
     return origin is None or urlsplit(origin).netloc == host
 
 
+def copy_aws_files(src, dst):
+    """Copy the AWS login files, but keep a login that boto3 renewed here after the last copy."""
+    for pattern in ("config", "credentials", "sso/cache/*.json", "login/cache/*.json"):
+        for name in glob.glob(pattern, root_dir=src):
+            old, new = os.path.join(src, name), os.path.join(dst, name)
+            if not os.path.exists(new) or os.path.getmtime(old) > os.path.getmtime(new):
+                os.makedirs(os.path.dirname(new), exist_ok=True)
+                shutil.copy2(old, new)
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, code, body, ctype="application/json", headers=()):
         self.send_response(code)
@@ -472,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
         if not same_site(self.headers.get("Host"), self.headers.get("Origin")):
             return self.send(403, b'{"error": "Open the yearbook at http://localhost and try again."}')
         try:
+            if os.environ.get("AWS_FILES"):  # set in Docker, where ~/.aws is read-only
+                copy_aws_files(os.environ["AWS_FILES"], os.path.expanduser("~/.aws"))
             session = boto3.Session()
             client = session.client("bedrock-runtime", region_name=BEDROCK_REGION, config=BOTO_CONFIG)
             result = make_yearbook(collect.summarize(session), client)

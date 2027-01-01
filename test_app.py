@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 
 from botocore.exceptions import (ClientError, EndpointConnectionError,
@@ -325,6 +327,42 @@ class ModelConfigTest(unittest.TestCase):
         self.assertNotIn("123456789012", json.dumps(out))
         self.assertIn("************", json.dumps(out))
         self.assertEqual(client.kwargs["toolConfig"]["toolChoice"], {"tool": {"name": "publish_yearbook"}})
+
+
+class AwsFilesTest(unittest.TestCase):
+    def test_copy_keeps_a_renewed_login_until_the_source_is_newer(self):
+        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as dst:
+            def write(root, name, text, mtime):
+                path = os.path.join(root, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(text)
+                os.utime(path, (mtime, mtime))
+
+            def copied(name):
+                with open(os.path.join(dst, name)) as f:
+                    return f.read()
+
+            token = "sso/cache/a.json"
+            write(src, "config", "profile", 100)
+            write(src, token, "first", 100)
+            write(src, "cli/history.db", "private", 100)
+            app.copy_aws_files(src, dst)
+            self.assertEqual((copied("config"), copied(token)), ("profile", "first"))
+            self.assertFalse(os.path.exists(os.path.join(dst, "cli")))
+
+            write(dst, token, "renewed here", 200)
+            app.copy_aws_files(src, dst)
+            self.assertEqual(copied(token), "renewed here")
+
+            write(src, token, "new sign-in", 300)
+            app.copy_aws_files(src, dst)
+            self.assertEqual(copied(token), "new sign-in")
+
+    def test_no_aws_folder_is_fine(self):
+        with tempfile.TemporaryDirectory() as dst:
+            app.copy_aws_files(os.path.join(dst, "missing"), dst)
+            self.assertEqual(os.listdir(dst), [])
 
 
 class ErrorTest(unittest.TestCase):
